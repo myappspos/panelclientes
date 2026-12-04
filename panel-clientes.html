@@ -496,7 +496,7 @@ body[data-side="mini"] .sbadge{
    - Multimoneda: el dólar es la base y cada moneda lleva su tasa.
    - Planes y monedas los crea y edita el dueño del panel.
    ======================================================================= */
-var PC_VERSION = 'v3.4 · 23/11/2026';
+var PC_VERSION = 'v3.4.1 · 04/12/2026';
 var PC_KEY = 'panelClientes_v1';
 var PC_SUPA = 'pc_supa_cfg';
 var PC_SES  = 'pc_sesion';
@@ -1294,6 +1294,7 @@ function tarjetaCliente(c){
     +'<button class="b-ok b-sm" data-act="pago" data-id="'+esc(c.id)+'">💵 Registrar pago</button>'
     +'<button class="b-ghost b-sm" data-act="licencia" data-id="'+esc(c.id)+'">🔑 Licencia</button>'
     +'<button class="b-ghost b-sm" data-act="masterCliente" data-id="'+esc(c.id)+'">🔐 Master</button>'
+    +'<button class="b-ghost b-sm" data-act="accesoNegocio" data-id="'+esc(c.id)+'">🌐 Acceso del negocio</button>'
     +'<button class="b-danger b-sm" data-act="clienteBorrar" data-id="'+esc(c.id)+'">🗑️ Borrar</button>'
     +(c.telefono?('<button class="b-ghost b-sm" data-act="wapp" data-id="'+esc(c.id)+'">💬 Recordar</button>'):'')
     +'</div></div>';
@@ -1387,6 +1388,7 @@ function verFicha(id){
     +'<button class="b-ghost" data-act="editar" data-id="'+esc(c.id)+'">✏️ Editar</button>'
     +'<button class="b-ghost" data-act="licencia" data-id="'+esc(c.id)+'">🔑 Licencia</button>'
     +'<button class="b-ghost" data-act="masterCliente" data-id="'+esc(c.id)+'">🔐 Acceso Master</button>'
+    +'<button class="b-ghost b-sm" data-act="accesoNegocio" data-id="'+esc(c.id)+'">🌐 Acceso del negocio</button>'
     +'<button class="b-danger" data-act="clienteBorrar" data-id="'+esc(c.id)+'">🗑️ Borrar cliente</button>'
     +'<button class="b-ghost" data-act="estadoCuenta" data-id="'+esc(c.id)+'">🖨️ Estado de cuenta</button>'
     +(c.estado==='suspendido'
@@ -1572,6 +1574,39 @@ function guardarCliente(id, esNuevo){
   }
   guardar(); cerrarModal(); render();
   toast(esNuevo?'Cliente anotado':'Cliente actualizado');
+}
+
+
+/* Etapa 1: preparación; nunca presenta como habilitada una conexión pendiente. */
+var ACCESO_SOLICITUD=0;
+async function accesoNegocio(id,preparar){
+  if(!requierePanelConectado()) return;
+  var c=D.clientes.filter(function(x){return x.id===id;})[0];if(!c)return;
+  if(preparar&&!confirm('¿Preparar el registro de acceso para '+c.negocio+'? No habilita todavía la nueva sincronización y no cambia datos ni usuarios.'))return;
+  var req=++ACCESO_SOLICITUD;
+  abrirModal('<h2>Acceso del negocio</h2><p>Consultando el servidor…</p>');
+  try{
+    await prepararAccionPanel();
+    var r=await nubeApi('/rest/v1/rpc/'+(preparar?'pc_acceso_preparar':'pc_acceso_estado'),{method:'POST',body:JSON.stringify({p_id:id})});
+    if(req!==ACCESO_SOLICITUD||document.getElementById('modal-bg').hidden)return;
+    if(!r||r.ok!==true)throw new Error('No hubo confirmación del servidor.');
+    var etiquetas={pendiente_activacion:'Pendiente de preparación',master_pendiente:'Master pendiente',conexion_servidor_pendiente:'Registro preparado · conexión del servidor pendiente'};
+    var h='<h2>Acceso del negocio</h2><p><b>'+esc(r.negocio)+'</b> · '+esc(r.codigo||'Sin licencia')+'</p>';
+    h+='<p>Estado: <b>'+esc(etiquetas[r.estado_preparacion]||'Estado no reconocido')+'</b></p>';
+    h+='<p>Master en nube: '+(r.master_configurado?'Configurado':'Pendiente')+'</p>';
+    h+='<p>Usuarios en nube: '+(r.usuarios_en_nube?'Sí':'No')+'</p>';
+    h+='<p>Estado comercial: '+esc(r.licencia&&r.licencia.estado||'Sin confirmar')+'</p>';
+    h+='<div class="nota">'+esc(r.nota)+'</div>';
+    h+='<p>No borres datos locales ni crees un Master nuevo para sustituir usuarios existentes sin revisar la sincronización.</p>';
+    if(!r.registro_preparado)h+='<button class="b-primary" data-act="accesoPreparar" data-id="'+esc(id)+'">Preparar registro de acceso</button> ';
+    h+='<button class="b-ghost" data-act="cerrar">Cerrar</button>';
+    abrirModal(h);
+  }catch(e){
+    if(req!==ACCESO_SOLICITUD)return;
+    var mensaje=String(e&&e.message||e);
+    if(/PGRST202|404|Could not find the function/.test(mensaje))mensaje='Falta instalar la etapa 1 en Supabase. No se habilitó ningún acceso.';
+    abrirModal('<h2>Acceso del negocio</h2><p>'+esc(mensaje)+'</p><button class="b-ghost" data-act="cerrar">Cerrar</button>');
+  }
 }
 
 /* ===== PANEL v3.4: borrar cliente y administrar su Master ===== */
@@ -2243,6 +2278,8 @@ document.addEventListener('click', function(ev){
     case 'clienteBorrar': formBorrarCliente(id); break;
     case 'clienteBorrarConfirmar': borrarClienteConfirmar(id); break;
     case 'masterCliente': formMasterCliente(id); break;
+    case 'accesoNegocio': accesoNegocio(id,false); break;
+    case 'accesoPreparar': accesoNegocio(id,true); break;
     case 'masterGuardar': guardarMasterCliente(id); break;
     case 'editar': formCliente(id); break;
     case 'guardarCliente': guardarCliente(id, t.getAttribute('data-nuevo')==='1'); break;
